@@ -1,62 +1,32 @@
-from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
-from pushikoo_interface.adapter import PusherConfig, PusherInstanceConfig
-
-
-class ImageSendMethod(str, Enum):
-    """Image sending method"""
-
-    URL = "url"
-    BASE64 = "base64"
-    FILE = "file"
 
 
 class Bot(BaseModel):
-    """OneBot bot configuration"""
-
-    url: str = Field(description="OneBot HTTP API URL, e.g. http://127.0.0.1:3000")
+    url: str = Field(description="OneBot v11 HTTP API 根地址，如 http://napcat:3000")
     token: str | None = Field(
-        default=None,
-        description="OneBot Access Token, None means no authentication required",
+        None,
+        repr=False,
+        json_schema_extra={"writeOnly": True},
+        description="OneBot Access Token，未启用鉴权时留空",
     )
-    request_timeout_seconds: float = Field(
-        default=60,
-        ge=1,
-        description="HTTP response timeout in seconds",
-    )
+    request_timeout_seconds: float = Field(60, ge=1, description="请求超时（秒）")
 
 
 class Contact(BaseModel):
-    """Push target contact configuration"""
-
-    id: str = Field(description="QQ number or group number")
-    private: bool = Field(default=False, description="Whether it's a private chat")
+    id: str | int = Field(description="QQ 号或群号")
+    private: bool = Field(False, description="私聊（关闭时发到群聊）")
 
 
-class AdapterConfig(PusherConfig):
-    """Adapter level configuration"""
+class AdapterConfig(BaseModel):
+    bots: dict[str, Bot] = Field(description="按别名索引的 OneBot 机器人")
 
-    bots: dict[str, Bot] = Field(
-        default_factory=lambda: {"bot0": Bot()},
-        description="Bot configuration, key is the bot identifier",
+
+class InstanceConfig(BaseModel):
+    bot: str = Field("bot0", description="机器人别名")
+    contact: Contact = Field(default_factory=lambda: Contact(id="123456"))
+    image_send_method: Literal["url", "base64", "file"] = Field(
+        "base64", description="url 使用公网签名地址；无地址时及旧 file 模式使用 base64"
     )
-
-
-class InstanceConfig(PusherInstanceConfig):
-    """Instance configuration"""
-
-    bot: str = Field(default="bot0", description="Bot identifier to use")
-    contact: Contact = Field(
-        default_factory=lambda: Contact(id="123456"), description="Push target"
-    )
-    image_send_method: ImageSendMethod = Field(
-        default=ImageSendMethod.BASE64,
-        description=(
-            "Image sending method. FILE only supports local paths; URL sources "
-            "produce an invalid file URI and are not supported."
-        ),
-    )
-    max_image_count: int = Field(
-        default=15, description="Maximum number of images per message"
-    )
+    max_image_count: int = Field(15, description="单条消息最多发送的图片数")

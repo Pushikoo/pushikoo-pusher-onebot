@@ -1,84 +1,116 @@
+import asyncio
 import base64
+import logging
+from datetime import UTC, datetime
+from importlib.metadata import version
 
-from loguru import logger
-from pushikoo_interface import Pusher, Struct, StructImage, StructText
+from pushikoo_sdk import Message, PluginError, Pusher, create_app
+from pushikoo_sdk.context import CallContext
+from pushikoo_sdk.markdown import (
+    Image,
+    Text,
+    escape,
+    format_message,
+    parser,
+    split_images,
+    walk,
+)
 
-from pushikoo_pusher_onebot.api import OneBotAPIClient
-from pushikoo_pusher_onebot.config import AdapterConfig, ImageSendMethod, InstanceConfig
+from .api import send
+from .config import AdapterConfig, InstanceConfig
+
+logger = logging.getLogger(__name__)
+type Context = CallContext[AdapterConfig, InstanceConfig]
 
 
-class OneBot(Pusher[AdapterConfig, InstanceConfig]):
-    def __init__(self) -> None:
-        logger.debug(f"{self.adapter_name}.{self.identifier} initialized")
+def render(ctx: Context, message: Message) -> list[Text | Image]:
+    # split_images preserves link labels, not their targets. Include attachment
+    # URLs as text, never authenticated internal URLs or the session token.
+    if ctx.files:
+        links = []
+        for token in walk(parser().parse(message.body)):
+            if token.type == "link_open" and token.attrs["href"].startswith(
+                "pushikoo://files/"
+            ):
+                url = ctx.public_url(token.attrs["href"])
+                links.append("附件：" + (escape(url) if url else "无公网下载地址"))
+        if links:
+            message = message.model_copy(
+                update={"body": "\n\n".join([message.body, *links])}
+            )
+    return split_images(format_message(message))
 
-    def _create_api(self) -> OneBotAPIClient:
-        """Create API client instance with current config (supports hot-reload)."""
-        bot_config = self.config.bots[self.instance_config.bot]
-        return OneBotAPIClient(
-            url=bot_config.url,
-            token=bot_config.token,
-            proxies=self.ctx.get_proxies(),
-            timeout_seconds=bot_config.request_timeout_seconds,
+
+async def image_file(ctx: Context, uri: str, seconds: float) -> str:
+    if ctx.instance_config.image_send_method == "url":
+        if url := ctx.public_url(uri):
+            return url
+        logger.warning("图片没有 public_url，改用 base64 发送")
+    # Legacy file mode cannot share a filesystem with OneBot across containers.
+    remaining = (ctx.deadline - datetime.now(UTC)).total_seconds()
+    try:
+        async with asyncio.timeout(min(seconds, remaining)):
+            data = await ctx.download(uri)
+    except TimeoutError:
+        raise PluginError(
+            "file_timeout", "下载图片超时，未发送", retryable=True
+        ) from None
+    return "base64://" + base64.b64encode(data).decode("ascii")
+
+
+async def build_segments(ctx: Context, message: Message, seconds: float) -> list[dict]:
+    parts = render(ctx, message)
+    total = sum(isinstance(part, Image) for part in parts)
+    limit = max(0, ctx.instance_config.max_image_count)
+    seen = 0
+    cache = {}
+    segments = []
+    for part in parts:
+        if isinstance(part, Text):
+            # Mobile QQ consumes one newline immediately following an image.
+            prefix = "\n" if segments and segments[-1]["type"] == "image" else ""
+            segments.append({"type": "text", "data": {"text": prefix + part.text}})
+            continue
+        seen += 1
+        if seen > limit:
+            if seen == limit + 1:
+                segments.append(
+                    {"type": "text", "data": {"text": f"({total} images in total)\n"}}
+                )
+            continue
+        if part.src not in cache:
+            cache[part.src] = await image_file(ctx, part.src, seconds)
+        segments.append({"type": "image", "data": {"file": cache[part.src]}})
+    return segments
+
+
+class OneBot(Pusher):
+    name = "pushikoo-pusher-onebot"
+    version = version(name)
+    config_model = AdapterConfig
+    instance_config_model = InstanceConfig
+    default_timeout_seconds = 120
+
+    async def push(self, ctx: Context, message: Message) -> None:
+        instance = ctx.instance_config
+        bot = ctx.config.bots.get(instance.bot)
+        if bot is None:
+            raise PluginError("unknown_bot", "bot 未匹配任何已配置的机器人")
+        try:
+            target = int(instance.contact.id)
+        except ValueError:
+            raise PluginError(
+                "invalid_contact", "contact.id 必须为 QQ 号或群号"
+            ) from None
+        segments = await build_segments(ctx, message, bot.request_timeout_seconds)
+        await send(
+            bot,
+            private=instance.contact.private,
+            target=target,
+            segments=segments,
+            proxy=ctx.proxy,
+            deadline=ctx.deadline,
         )
 
-    def push(self, content: Struct) -> None:
-        api = self._create_api()
-        bot_config = self.config.bots[self.instance_config.bot]
-        message_field = []
 
-        # Count images
-        images = [e for e in content.content if isinstance(e, StructImage)]
-        max_count = self.instance_config.max_image_count
-
-        for i, element in enumerate(content.content):
-            if isinstance(element, StructText):
-                # Mobile QQ eats one newline after an image, so add an extra newline
-                if len(message_field) != 0:
-                    if message_field[-1]["type"] == "image":
-                        message_field.append({"type": "text", "data": {"text": "\n"}})
-                message_field.append({"type": "text", "data": {"text": element.text}})
-
-            elif isinstance(element, StructImage):
-                # Check image count limit
-                img_index = images.index(element)
-                if img_index + 1 > max_count:
-                    if img_index + 1 == max_count + 1:
-                        # First image exceeding limit, replace with text hint
-                        message_field.append(
-                            {
-                                "type": "text",
-                                "data": {"text": f"({len(images)} images in total)\n"},
-                            }
-                        )
-                    # Skip images exceeding limit
-                    continue
-
-                # Build image URL
-                source = (
-                    element.source
-                    if isinstance(element.source, str)
-                    else element.source[0]
-                )
-                method = self.instance_config.image_send_method
-                if method == ImageSendMethod.BASE64:
-                    image_data = self.ctx.read_image(
-                        source, timeout=bot_config.request_timeout_seconds
-                    ).data
-                    image_url = "base64://" + base64.b64encode(image_data).decode()
-                elif method == ImageSendMethod.URL:
-                    image_url = source
-                elif method == ImageSendMethod.FILE:
-                    image_url = "file:///" + source
-                else:
-                    image_url = source
-
-                message_field.append({"type": "image", "data": {"file": image_url}})
-
-        # Send message
-        contact = self.instance_config.contact
-        target_id = int(contact.id)
-
-        if contact.private:
-            api.send_private_msg(target_id, message_field)
-        else:
-            api.send_group_msg(target_id, message_field)
+app = create_app(OneBot())

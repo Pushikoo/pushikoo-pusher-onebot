@@ -1,0 +1,10 @@
+{
+  "config": {"bots": {"amiya": {"url": "http://mock-onebot:3000"}}},
+  "instance_id": "AmiyaToLangwo",
+  "instance_config": {
+    "bot": "amiya",
+    "contact": {"id": "123456", "private": false},
+    "image_send_method": "base64",
+    "max_image_count": 15
+  }
+}
