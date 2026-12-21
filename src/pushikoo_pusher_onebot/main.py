@@ -4,17 +4,10 @@ import logging
 from datetime import UTC, datetime
 from importlib.metadata import version
 
+import httpx
 from pushikoo_sdk import Message, PluginError, Pusher, create_app
 from pushikoo_sdk.context import CallContext
-from pushikoo_sdk.markdown import (
-    Image,
-    Text,
-    escape,
-    format_message,
-    parser,
-    split_images,
-    walk,
-)
+from pushikoo_sdk.markdown import Image, Text, format_message, split_images
 
 from .api import send
 from .config import AdapterConfig, InstanceConfig
@@ -24,29 +17,25 @@ type Context = CallContext[AdapterConfig, InstanceConfig]
 
 
 def render(ctx: Context, message: Message) -> list[Text | Image]:
-    # split_images preserves link labels, not their targets. Include attachment
-    # URLs as text, never authenticated internal URLs or the session token.
-    if ctx.files:
-        links = []
-        for token in walk(parser().parse(message.body)):
-            if token.type == "link_open" and token.attrs["href"].startswith(
-                "pushikoo://files/"
-            ):
-                url = ctx.public_url(token.attrs["href"])
-                links.append("附件：" + (escape(url) if url else "无公网下载地址"))
-        if links:
-            message = message.model_copy(
-                update={"body": "\n\n".join([message.body, *links])}
-            )
     return split_images(format_message(message))
 
 
+def usable_url(value: str | None) -> bool:
+    try:
+        parsed = httpx.URL(value) if value else None
+    except (TypeError, ValueError):
+        return False
+    return bool(parsed and parsed.scheme in ("http", "https") and parsed.host)
+
+
 async def image_file(ctx: Context, uri: str, seconds: float) -> str:
-    if ctx.instance_config.image_send_method == "url":
-        if url := ctx.public_url(uri):
-            return url
-        logger.warning("图片没有 public_url，改用 base64 发送")
-    # Legacy file mode cannot share a filesystem with OneBot across containers.
+    method = ctx.instance_config.image_send_method
+    if method in ("url", "file"):
+        url = ctx.public_url(uri)
+        if not usable_url(url):
+            raise PluginError("image_unavailable", "图片没有有效的公网地址")
+        return url if method == "url" else "file:///" + url
+
     remaining = (ctx.deadline - datetime.now(UTC)).total_seconds()
     try:
         async with asyncio.timeout(min(seconds, remaining)):
@@ -58,29 +47,48 @@ async def image_file(ctx: Context, uri: str, seconds: float) -> str:
     return "base64://" + base64.b64encode(data).decode("ascii")
 
 
+def image_fallback(ctx: Context, part: Image) -> str:
+    description = "图片：" + (part.alt.strip() or "无说明")
+    try:
+        url = ctx.public_url(part.src)
+    except PluginError:
+        url = part.src
+    if usable_url(url):
+        return f"[{description}]({url})"
+    return f"[{description}]"
+
+
 async def build_segments(ctx: Context, message: Message, seconds: float) -> list[dict]:
     parts = render(ctx, message)
-    total = sum(isinstance(part, Image) for part in parts)
-    limit = max(0, ctx.instance_config.max_image_count)
-    seen = 0
-    cache = {}
+    images = [part for part in parts if isinstance(part, Image)]
+    limit = ctx.instance_config.max_image_count
     segments = []
     for part in parts:
         if isinstance(part, Text):
             # Mobile QQ consumes one newline immediately following an image.
-            prefix = "\n" if segments and segments[-1]["type"] == "image" else ""
-            segments.append({"type": "text", "data": {"text": prefix + part.text}})
+            if segments and segments[-1]["type"] == "image":
+                segments.append({"type": "text", "data": {"text": "\n"}})
+            segments.append({"type": "text", "data": {"text": part.text}})
             continue
-        seen += 1
-        if seen > limit:
-            if seen == limit + 1:
+        image_index = images.index(part)
+        if image_index + 1 > limit:
+            if image_index + 1 == limit + 1:
                 segments.append(
-                    {"type": "text", "data": {"text": f"({total} images in total)\n"}}
+                    {
+                        "type": "text",
+                        "data": {"text": f"({len(images)} images in total)\n"},
+                    }
                 )
             continue
-        if part.src not in cache:
-            cache[part.src] = await image_file(ctx, part.src, seconds)
-        segments.append({"type": "image", "data": {"file": cache[part.src]}})
+        try:
+            file = await image_file(ctx, part.src, seconds)
+        except PluginError as error:
+            logger.warning("图片发送降级为文字：%s", error.error.code)
+            segments.append(
+                {"type": "text", "data": {"text": image_fallback(ctx, part)}}
+            )
+        else:
+            segments.append({"type": "image", "data": {"file": file}})
     return segments
 
 

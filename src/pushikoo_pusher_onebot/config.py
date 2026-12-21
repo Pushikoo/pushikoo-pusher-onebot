@@ -27,6 +27,6 @@ class InstanceConfig(BaseModel):
     bot: str = Field("bot0", description="机器人别名")
     contact: Contact = Field(default_factory=lambda: Contact(id="123456"))
     image_send_method: Literal["url", "base64", "file"] = Field(
-        "base64", description="url 使用公网签名地址；无地址时及旧 file 模式使用 base64"
+        "base64", description="图片发送方式，与旧版 url/base64/file 语义一致"
     )
     max_image_count: int = Field(15, description="单条消息最多发送的图片数")

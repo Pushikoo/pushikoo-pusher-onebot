@@ -119,23 +119,36 @@ async def test_template_group_auth_proxy_timeout(test_client, context, bot):
     assert req.extensions["timeout"]["read"] == 17
 
 
-@pytest.mark.parametrize("method", [None, "file", "url"])
-async def test_private_base64(test_client, context, bot, caplog, method):
+@pytest.mark.parametrize(
+    ("method", "public_url", "expected_file"),
+    [
+        (None, None, "base64://aW1hZ2U="),
+        ("url", "https://example.org/image", "https://example.org/image"),
+        (
+            "file",
+            "https://example.org/image",
+            "file:///https://example.org/image",
+        ),
+    ],
+)
+async def test_private_image_send_methods(
+    test_client, context, bot, method, public_url, expected_file
+):
     context["instance_config"]["contact"] = {"id": 789, "private": True}
     if method:
         context["instance_config"]["image_send_method"] = method
-    _, pic = add_image(test_client, context)
+    _, pic = add_image(test_client, context, public_url)
     response = await push(test_client, context, "before" + pic + "after")
     assert response.status_code == 200
     sent = payload(bot)
     assert sent["user_id"] == 789 and "group_id" not in sent
     assert bot.call_args.args[0].url.path == "/api/send_private_msg"
     assert "authorization" not in bot.call_args.args[0].headers
-    first, image, last = sent["message"]
+    first, image, newline, last = sent["message"]
     assert first["data"]["text"].endswith("before")
-    assert image == {"type": "image", "data": {"file": "base64://aW1hZ2U="}}
-    assert last["data"]["text"].startswith("\nafter\n原文：")
-    assert ("public_url" in caplog.text) == (method == "url")
+    assert image == {"type": "image", "data": {"file": expected_file}}
+    assert newline == {"type": "text", "data": {"text": "\n"}}
+    assert last["data"]["text"].startswith("after\n原文：")
 
 
 async def test_public_url_without_download_and_attachment(test_client, context, bot):
@@ -149,42 +162,86 @@ async def test_public_url_without_download_and_attachment(test_client, context, 
     }
     response = await push(test_client, context, f"{pic}[报告](pushikoo://files/{key})")
     assert response.status_code == 200
-    _, image, last = payload(bot)["message"]
-    assert image["data"]["file"] == url
-    assert "报告\n附件：https://example.org/doc" in last["data"]["text"]
+    parts = payload(bot)["message"]
+    assert parts[1]["data"]["file"] == url
+    assert parts[2] == {"type": "text", "data": {"text": "\n"}}
+    assert "报告\n原文：" in parts[3]["data"]["text"]
+    assert "附件：" not in parts[3]["data"]["text"]
     assert b"/host/files/" not in bot.call_args.args[0].content
 
 
 @pytest.mark.parametrize("limit", [0, 1, 2])
-async def test_limit_counts_occurrences_and_skips_download(
+async def test_limit_inserts_one_hint_and_skips_download(
     test_client, context, bot, limit
 ):
     context["instance_config"]["max_image_count"] = limit
-    _, pic = add_image(test_client, context)
+    pictures = [add_image(test_client, context)[1] for _ in range(3)]
     key, missing = add_image(test_client, context)
     del test_client.host.files[key]
-    response = await push(test_client, context, pic * 3 + missing + "end")
+    response = await push(test_client, context, "".join(pictures) + missing + "end")
     assert response.status_code == 200
     parts = payload(bot)["message"]
-    assert [s["type"] for s in parts] == ["text"] + ["image"] * limit + ["text", "text"]
+    assert [s["type"] for s in parts] == ["text"] + ["image"] * limit + [
+        "text",
+        "text",
+    ]
     assert parts[-2]["data"]["text"] == "(4 images in total)\n"
     assert parts[-1]["data"]["text"].startswith("end")
 
 
-async def test_file_timeout_before_delivery(test_client, context, bot):
+async def test_limit_keeps_legacy_equal_image_indexing(test_client, context, bot):
+    context["instance_config"]["max_image_count"] = 1
+    _, pic = add_image(test_client, context)
+    response = await push(test_client, context, pic * 3 + "end")
+    assert response.status_code == 200
+    parts = payload(bot)["message"]
+    assert [part["type"] for part in parts] == [
+        "text",
+        "image",
+        "image",
+        "image",
+        "text",
+        "text",
+    ]
+    assert parts[-2] == {"type": "text", "data": {"text": "\n"}}
+
+
+async def test_negative_limit_keeps_legacy_no_hint_behavior(test_client, context, bot):
+    context["instance_config"]["max_image_count"] = -1
+    _, pic = add_image(test_client, context)
+    response = await push(test_client, context, pic + "end")
+    assert response.status_code == 200
+    parts = payload(bot)["message"]
+    assert [part["type"] for part in parts] == ["text", "text"]
+    assert all("images in total" not in part["data"]["text"] for part in parts)
+
+
+@pytest.mark.parametrize("method", ["url", "file"])
+async def test_missing_public_url_degrades_to_text(test_client, context, bot, method):
+    context["instance_config"]["image_send_method"] = method
+    _, pic = add_image(test_client, context)
+    response = await push(test_client, context, pic)
+    assert response.json() == {"result": "ok"}
+    assert {"type": "text", "data": {"text": "[图片：pic]"}} in payload(bot)["message"]
+
+
+async def test_file_timeout_degrades_to_text(test_client, context, bot):
     _, pic = add_image(test_client, context)
     with patch("pushikoo_sdk.context.CallContext.download", side_effect=TimeoutError):
         response = await push(test_client, context, pic)
-    assert response.json()["code"] == "file_timeout" and response.json()["retryable"]
-    bot.assert_not_called()
+    assert response.json() == {"result": "ok"}
+    assert {"type": "text", "data": {"text": "[图片：pic]"}} in payload(bot)["message"]
 
 
-async def test_file_integrity_prevents_delivery(test_client, context, bot):
+async def test_file_integrity_degrades_to_public_link(test_client, context, bot):
     key, pic = add_image(test_client, context, "https://example.org/img")
     context["files"][key]["sha256"] = "0" * 64
     response = await push(test_client, context, pic)
-    assert response.json()["code"] == "file_integrity"
-    bot.assert_not_called()
+    assert response.json() == {"result": "ok"}
+    assert {
+        "type": "text",
+        "data": {"text": "[图片：pic](https://example.org/img)"},
+    } in payload(bot)["message"]
 
 
 @pytest.mark.parametrize(
