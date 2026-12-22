@@ -1,4 +1,4 @@
-"""OneBot v11 test sink for the P1 checker, never included in the plugin image."""
+"""OneBot v11 test sink for the conformance checker, never included in the plugin image."""
 
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
