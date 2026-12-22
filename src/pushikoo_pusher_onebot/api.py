@@ -40,26 +40,24 @@ def check_response(response: httpx.Response) -> None:
         raise ActionRequired("OneBot 拒绝发送，请检查机器人 token 和发送权限")
     if code in (100, 400, 1400) or "参数" in detail or "invalid param" in detail:
         raise PluginError("onebot_parameters", "OneBot 拒绝请求，请检查目标和消息参数")
-    retryable_failure = code in (429, 1429) or any(
-        word in detail
-        for word in (
-            "限流",
-            "连接失败",
-            "connection failed",
-            "connection refused",
-        )
-    )
-    uncertain_failure = (
+    suffix = f" (retcode={code})" if isinstance(code, int) else ""
+    message = "OneBot 发送失败" + suffix
+    rate_limited = code in (429, 1429) or "限流" in detail
+    uncertain = (
         code in (408, 1408)
         or (isinstance(code, int) and 500 <= code < 600)
         or any(word in detail for word in ("超时", "timeout", "timed out"))
     )
-    suffix = f" (retcode={code})" if isinstance(code, int) else ""
-    message = "OneBot 发送失败" + suffix
-    if retryable_failure:
+    connection_failed = any(
+        word in detail
+        for word in ("连接失败", "connection failed", "connection refused")
+    )
+    if rate_limited:
         raise PluginError("onebot_failed", message, retryable=True)
-    if uncertain_failure:
+    if uncertain:
         raise PluginError("push_uncertain", message)
+    if connection_failed:
+        raise PluginError("onebot_failed", message, retryable=True)
     raise PluginError("onebot_failed", message)
 
 

@@ -419,3 +419,62 @@ async def test_real_transport_classification(test_client, context):
         response = await push(test_client, context)
     assert response.json()["code"] == "push_uncertain"
     assert response.json()["retryable"] is False
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "retryable"),
+    [
+        (
+            {"status": "failed", "message": "连接失败：timed out"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            {"status": "failed", "retcode": 1408, "message": "连接失败"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            {"status": "failed", "retcode": 500, "message": "连接失败"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            {"status": "failed", "retcode": 408, "message": "connection refused"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            {"status": "failed", "retcode": 429, "wording": "超时"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            {"status": "failed", "retcode": 1429, "message": "connection refused"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            {"status": "failed", "retcode": 1, "wording": "限流 timeout"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            {"status": "failed", "retcode": 1, "message": "连接失败"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            {"status": "failed", "retcode": 1, "message": "connection refused"},
+            "onebot_failed",
+            True,
+        ),
+    ],
+)
+async def test_reply_priority_when_multiple_categories_match(
+    test_client, context, bot, body, code, retryable
+):
+    bot.return_value = httpx.Response(200, json=body)
+    response = await push(test_client, context)
+    assert response.json()["code"] == code
+    assert response.json()["retryable"] is retryable
