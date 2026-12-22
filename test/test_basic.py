@@ -20,6 +20,7 @@ async def test_client():
 def context():
     return {
         "instance_id": "AmiyaToLangwo",
+        "timezone": "Asia/Shanghai",
         "config": {"bots": {"amiya": {"url": "http://onebot.test:3000/api/"}}},
         "instance_config": {
             "bot": "amiya",
@@ -104,7 +105,7 @@ async def test_template_group_auth_proxy_timeout(test_client, context, bot):
             {
                 "type": "text",
                 "data": {
-                    "text": "*Title*\nAmiya · 12-21 12:34 +0000\nhello *literal*\n原文：https://example.org/post"
+                    "text": "*Title*\n\nhello *literal*\n\nAmiya · 20:34\nhttps://example.org/post"
                 },
             }
         ],
@@ -148,7 +149,9 @@ async def test_private_image_send_methods(
     assert first["data"]["text"].endswith("before")
     assert image == {"type": "image", "data": {"file": expected_file}}
     assert newline == {"type": "text", "data": {"text": "\n"}}
-    assert last["data"]["text"].startswith("after\n原文：")
+    assert last["data"]["text"].startswith(
+        "after\n\nAmiya · 20:34\nhttps://example.org/post"
+    )
 
 
 async def test_public_url_without_download_and_attachment(test_client, context, bot):
@@ -165,7 +168,7 @@ async def test_public_url_without_download_and_attachment(test_client, context, 
     parts = payload(bot)["message"]
     assert parts[1]["data"]["file"] == url
     assert parts[2] == {"type": "text", "data": {"text": "\n"}}
-    assert "报告\n原文：" in parts[3]["data"]["text"]
+    assert "报告\n\nAmiya · 20:34\nhttps://example.org/post" in parts[3]["data"]["text"]
     assert "附件：" not in parts[3]["data"]["text"]
     assert b"/host/files/" not in bot.call_args.args[0].content
 

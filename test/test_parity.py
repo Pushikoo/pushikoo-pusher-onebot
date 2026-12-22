@@ -149,9 +149,6 @@ def test_golden_sdk_keeps_image_count_and_order(source_id, parts):
     assert actual == expected
 
 
-@pytest.mark.xfail(
-    reason="SDK split_images collapses paragraph/blank-line boundaries", strict=True
-)
 def test_golden_sdk_keeps_legacy_text():
     parts = GOLDEN["6765"]
     expected = "".join(part.text for part in parts if isinstance(part, Text))
@@ -161,7 +158,6 @@ def test_golden_sdk_keeps_legacy_text():
     assert actual == expected
 
 
-@pytest.mark.xfail(reason="SDK split_images drops hr nodes", strict=True)
 def test_sdk_plain_text_keeps_horizontal_rule():
     actual = "".join(
         part.text

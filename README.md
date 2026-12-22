@@ -1,6 +1,6 @@
 # pushikoo-pusher-onebot
 
-Pushikoo HTTP 协议 1 的 OneBot v11 推送插件，支持群聊和私聊。只使用 HTTP API，不需要 WebSocket、共享图片目录或持久数据卷。
+Pushikoo HTTP 协议 1.0.0 的 OneBot v11 推送插件，支持群聊和私聊。只使用 HTTP API，不需要 WebSocket、共享图片目录或持久数据卷。
 
 ## 部署
 

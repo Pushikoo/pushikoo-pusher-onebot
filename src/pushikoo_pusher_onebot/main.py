@@ -17,7 +17,7 @@ type Context = CallContext[AdapterConfig, InstanceConfig]
 
 
 def render(ctx: Context, message: Message) -> list[Text | Image]:
-    return split_images(format_message(message))
+    return split_images(format_message(message, timezone=ctx.timezone))
 
 
 def usable_url(value: str | None) -> bool:
