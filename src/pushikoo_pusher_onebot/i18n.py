@@ -30,8 +30,8 @@ DATA = {
     "plugin.bots.*.url": {
         "zh": {
             "title": "API 地址",
-            "description": "填写 OneBot v11 HTTP API 根地址（如 "
-            "`http://onebot:3000`），必填。",
+            "description": "OneBot v11 HTTP API 根地址（如 "
+            "`http://onebot.example.com:3000`），插件容器要能访问；不要带具体接口路径，必填。",
         },
         "en": {
             "title": "API URL",
@@ -87,7 +87,7 @@ DATA = {
         "en": {
             "title": "Bot alias",
             "description": "Enter the alias from the plugin-level bot list; defaults "
-            "to `bot0`. A missing alias fails the push.",
+            "to `bot0`. Pushes fail if the alias does not exist.",
         },
         "ja": {
             "title": "ボット別名",
@@ -158,22 +158,24 @@ DATA = {
             "title": "图片发送方式",
             "description": "`base64` 下载后以 Base64 发送，`url` "
             "直接发送公开图片地址，`file` 发送 `file:///` 加公开地址；默认 "
-            "`base64`。图片没有公网地址时，只发送文字说明。",
+            "`base64`。`url` 和 `file` "
+            "要求图片有公网地址，否则只发送文字说明。",
         },
         "en": {
             "title": "Image sending method",
             "description": "`base64` downloads and sends Base64 data, "
             "`url` sends the public image URL, and "
             "`file` sends `file:///` plus the public "
-            "URL. Defaults to `base64`; if no public URL "
-            "is available, only a text note is sent.",
+            "URL. Defaults to `base64`. `url` and `file` "
+            "require the image to have a public URL; "
+            "otherwise only a text note is sent.",
         },
         "ja": {
             "title": "画像送信方式",
             "description": "`base64` はダウンロードして Base64 で送信し、`url` は公開画像 "
             "URL を直接送信し、`file` は `file:///` に公開 URL "
-            "を付けて送信します。既定は `base64` です。公開 URL "
-            "がない場合は文字の説明だけを送信します。",
+            "を付けて送信します。既定は `base64` です。`url` と `file` "
+            "は画像の公開 URL が必要で、ない場合は文字の説明だけを送信します。",
         },
     },
     "instance.max_image_count": {
