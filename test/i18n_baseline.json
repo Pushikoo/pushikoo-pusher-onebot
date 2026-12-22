@@ -1,0 +1,116 @@
+{
+  "instance": {
+    "$defs": {
+      "Contact": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "QQ 号或群号",
+            "title": "Id"
+          },
+          "private": {
+            "default": false,
+            "description": "私聊（关闭时发到群聊）",
+            "title": "Private",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Contact",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "bot": {
+        "default": "bot0",
+        "description": "机器人别名",
+        "title": "Bot",
+        "type": "string"
+      },
+      "contact": {
+        "$ref": "#/$defs/Contact"
+      },
+      "image_send_method": {
+        "default": "base64",
+        "description": "图片发送方式，与旧版 url/base64/file 语义一致",
+        "enum": [
+          "url",
+          "base64",
+          "file"
+        ],
+        "title": "Image Send Method",
+        "type": "string"
+      },
+      "max_image_count": {
+        "default": 15,
+        "description": "单条消息最多发送的图片数",
+        "title": "Max Image Count",
+        "type": "integer"
+      }
+    },
+    "title": "InstanceConfig",
+    "type": "object"
+  },
+  "plugin": {
+    "$defs": {
+      "Bot": {
+        "properties": {
+          "request_timeout_seconds": {
+            "default": 60,
+            "description": "请求超时（秒）",
+            "minimum": 1,
+            "title": "Request Timeout Seconds",
+            "type": "number"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "OneBot Access Token，未启用鉴权时留空",
+            "title": "Token",
+            "writeOnly": true
+          },
+          "url": {
+            "description": "OneBot v11 HTTP API 根地址，如 http://napcat:3000",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "Bot",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "bots": {
+        "additionalProperties": {
+          "$ref": "#/$defs/Bot"
+        },
+        "description": "按别名索引的 OneBot 机器人",
+        "title": "Bots",
+        "type": "object"
+      }
+    },
+    "required": [
+      "bots"
+    ],
+    "title": "AdapterConfig",
+    "type": "object"
+  }
+}
