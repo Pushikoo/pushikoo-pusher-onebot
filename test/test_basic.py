@@ -1,4 +1,6 @@
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from unittest.mock import Mock, patch
 
 import httpx
@@ -283,27 +285,64 @@ async def test_transport_never_replays(test_client, context, bot, error, code, r
 @pytest.mark.parametrize(
     "status,body,code,retry",
     [
-        (500, None, "onebot_http", True),
-        (503, None, "onebot_http", True),
+        (500, None, "push_uncertain", False),
+        (503, None, "push_uncertain", False),
+        (408, None, "push_uncertain", False),
         (429, None, "onebot_http", True),
         (400, None, "onebot_http", False),
-        (401, None, "action_required", False),
-        (403, None, "action_required", False),
+        (401, None, "action_required", True),
+        (403, None, "action_required", True),
         (
             200,
             {"status": "failed", "message": "权限不足 hidden"},
             "action_required",
-            False,
+            True,
         ),
         (
             200,
             {"status": "failed", "retcode": 1200, "wording": "请求超时 hidden"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            200,
+            {"status": "failed", "retcode": 1408, "wording": "hidden"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            200,
+            {"status": "failed", "retcode": 502, "wording": "hidden"},
+            "push_uncertain",
+            False,
+        ),
+        (
+            200,
+            {"status": "failed", "retcode": 429, "wording": "hidden"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            200,
+            {"status": "failed", "retcode": 1429, "wording": "hidden"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            200,
+            {"status": "failed", "retcode": 1, "wording": "限流 hidden"},
+            "onebot_failed",
+            True,
+        ),
+        (
+            200,
+            {"status": "failed", "message": "connection refused hidden"},
             "onebot_failed",
             True,
         ),
         (200, {"status": "failed", "retcode": 100}, "onebot_parameters", False),
         (200, {"status": "ok", "retcode": 1200}, "onebot_failed", False),
-        (200, None, "onebot_response", False),
+        (200, None, "push_uncertain", False),
     ],
 )
 async def test_rejection(test_client, context, bot, status, body, code, retry):
@@ -312,3 +351,71 @@ async def test_rejection(test_client, context, bot, status, body, code, retry):
     bot.assert_called_once()
     assert response.json()["code"] == code and response.json()["retryable"] is retry
     assert "hidden" not in response.text
+
+
+@asynccontextmanager
+async def _raw_onebot(handler):
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    try:
+        yield server.sockets[0].getsockname()[1]
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def _read_http_request(reader):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = await reader.read(4096)
+        if not chunk:
+            break
+        data += chunk
+    length = 0
+    for line in data.split(b"\r\n"):
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+    header_end = data.find(b"\r\n\r\n") + 4
+    while len(data) - header_end < length:
+        chunk = await reader.read(4096)
+        if not chunk:
+            break
+        data += chunk
+
+
+async def test_real_transport_classification(test_client, context):
+    import socket
+
+    unused = socket.socket()
+    unused.bind(("127.0.0.1", 0))
+    refused_port = unused.getsockname()[1]
+    unused.close()
+    context["config"]["bots"]["amiya"].update(
+        url=f"http://127.0.0.1:{refused_port}/api/",
+        request_timeout_seconds=1,
+    )
+    response = await push(test_client, context)
+    assert response.json()["code"] == "onebot_connect"
+    assert response.json()["retryable"] is True
+
+    async def accept_close(reader, writer):
+        await _read_http_request(reader)
+        writer.close()
+        await writer.wait_closed()
+
+    async def stall(reader, writer):
+        await _read_http_request(reader)
+        await asyncio.sleep(2)
+        writer.close()
+        await writer.wait_closed()
+
+    async with _raw_onebot(accept_close) as port:
+        context["config"]["bots"]["amiya"]["url"] = f"http://127.0.0.1:{port}/api/"
+        response = await push(test_client, context)
+    assert response.json()["code"] == "push_uncertain"
+    assert response.json()["retryable"] is False
+
+    async with _raw_onebot(stall) as port:
+        context["config"]["bots"]["amiya"]["url"] = f"http://127.0.0.1:{port}/api/"
+        response = await push(test_client, context)
+    assert response.json()["code"] == "push_uncertain"
+    assert response.json()["retryable"] is False

@@ -13,17 +13,17 @@ def check_response(response: httpx.Response) -> None:
     if status in (401, 403):
         raise ActionRequired("OneBot 鉴权失败或权限不足，请检查机器人 token 和发送权限")
     if not response.is_success:
-        raise PluginError(
-            "onebot_http",
-            f"OneBot HTTP {status}",
-            retryable=status in (408, 429) or status >= 500,
-        )
+        if status == 429:
+            raise PluginError("onebot_http", f"OneBot HTTP {status}", retryable=True)
+        if status == 408 or status >= 500:
+            raise PluginError("push_uncertain", f"OneBot HTTP {status}")
+        raise PluginError("onebot_http", f"OneBot HTTP {status}")
     try:
         result = response.json()
     except ValueError:
         result = None
     if not isinstance(result, dict) or not isinstance(result.get("status"), str):
-        raise PluginError("onebot_response", "OneBot 响应无效，请核实是否送达")
+        raise PluginError("push_uncertain", "OneBot 响应无效，请核实是否送达")
 
     code = result.get("retcode")
     if result.get("status") == "ok" and code in (None, 0):
@@ -40,25 +40,27 @@ def check_response(response: httpx.Response) -> None:
         raise ActionRequired("OneBot 拒绝发送，请检查机器人 token 和发送权限")
     if code in (100, 400, 1400) or "参数" in detail or "invalid param" in detail:
         raise PluginError("onebot_parameters", "OneBot 拒绝请求，请检查目标和消息参数")
-    # Explicit failure from the bot is different from losing its reply after a POST.
-    transient = (
-        code in (408, 429, 1408, 1429)
-        or (isinstance(code, int) and 500 <= code < 600)
-        or any(
-            word in detail
-            for word in (
-                "超时",
-                "timeout",
-                "timed out",
-                "连接失败",
-                "connection failed",
-                "connection refused",
-                "限流",
-            )
+    retryable_failure = code in (429, 1429) or any(
+        word in detail
+        for word in (
+            "限流",
+            "连接失败",
+            "connection failed",
+            "connection refused",
         )
     )
+    uncertain_failure = (
+        code in (408, 1408)
+        or (isinstance(code, int) and 500 <= code < 600)
+        or any(word in detail for word in ("超时", "timeout", "timed out"))
+    )
     suffix = f" (retcode={code})" if isinstance(code, int) else ""
-    raise PluginError("onebot_failed", "OneBot 发送失败" + suffix, retryable=transient)
+    message = "OneBot 发送失败" + suffix
+    if retryable_failure:
+        raise PluginError("onebot_failed", message, retryable=True)
+    if uncertain_failure:
+        raise PluginError("push_uncertain", message)
+    raise PluginError("onebot_failed", message)
 
 
 async def send(
