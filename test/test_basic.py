@@ -478,3 +478,13 @@ async def test_reply_priority_when_multiple_categories_match(
     response = await push(test_client, context)
     assert response.json()["code"] == code
     assert response.json()["retryable"] is retryable
+
+
+async def test_line_breaks_follow_markdown(test_client, context, bot):
+    response = await push(test_client, context, "soft\nbreak\\\nhard\n\nnext")
+    assert response.status_code == 200
+    text = payload(bot)["message"][0]["data"]["text"]
+    assert (
+        text
+        == "*Title*\n\nsoft break\nhard\n\nnext\n\nAmiya · 20:34\nhttps://example.org/post"
+    )

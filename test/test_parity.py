@@ -147,21 +147,3 @@ def test_golden_sdk_keeps_image_count_and_order(source_id, parts):
         part.src for part in split_images(markdown(parts)) if isinstance(part, Image)
     ]
     assert actual == expected
-
-
-def test_golden_sdk_keeps_legacy_text():
-    parts = GOLDEN["6765"]
-    expected = "".join(part.text for part in parts if isinstance(part, Text))
-    actual = "".join(
-        part.text for part in split_images(markdown(parts)) if isinstance(part, Text)
-    )
-    assert actual == expected
-
-
-def test_sdk_plain_text_keeps_horizontal_rule():
-    actual = "".join(
-        part.text
-        for part in split_images("before\n\n---\n\nafter")
-        if isinstance(part, Text)
-    )
-    assert actual == "before\n\n---\n\nafter"

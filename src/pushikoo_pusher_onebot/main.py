@@ -3,11 +3,12 @@ import base64
 import logging
 from datetime import UTC, datetime
 from importlib.metadata import version
+from zoneinfo import ZoneInfo
 
 import httpx
 from pushikoo_sdk import Message, PluginError, Pusher, create_app
 from pushikoo_sdk.context import CallContext
-from pushikoo_sdk.markdown import Image, Text, format_message, split_images
+from pushikoo_sdk.markdown import Image, Text, split_images
 
 from .api import send
 from .config import AdapterConfig, InstanceConfig
@@ -16,8 +17,30 @@ logger = logging.getLogger(__name__)
 type Context = CallContext[AdapterConfig, InstanceConfig]
 
 
+def footer(ctx: Context, message: Message) -> str:
+    author = message.author.name if message.author else None
+    time = message.ts.astimezone(ZoneInfo(ctx.timezone)).strftime("%H:%M")
+    meta = " · ".join(value for value in (author, time, *message.details) if value)
+    return "\n".join([meta, *(url for url in message.urls if url)])
+
+
 def render(ctx: Context, message: Message) -> list[Text | Image]:
-    return split_images(format_message(message, timezone=ctx.timezone))
+    """Title, body and footer as plain text and images, blocks separated by a blank line."""
+    blocks = [
+        [Text(message.title)] if message.title else [],
+        split_images(message.body),
+        [Text(footer(ctx, message))],
+    ]
+    parts: list[Text | Image] = []
+    for block in filter(None, blocks):
+        if parts:
+            block = [Text("\n\n"), *block]
+        for part in block:
+            if isinstance(part, Text) and parts and isinstance(parts[-1], Text):
+                parts[-1] = Text(parts[-1].text + part.text)
+            else:
+                parts.append(part)
+    return parts
 
 
 def usable_url(value: str | None) -> bool:
